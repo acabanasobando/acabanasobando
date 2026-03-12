@@ -1,0 +1,7 @@
+{
+  "name": "Copy of Autocontrol 1.0",
+  "description": "Herramienta para control de vehículos, inventario, gasto de mantenimiento, gasto de combustible, un registro de vehículos y su póliza de seguros accesible en cada momento, reportes profesionales y extraíbles para toma de decisiones apoyada con IA",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
