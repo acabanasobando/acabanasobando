@@ -2,6 +2,9 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ViewState, Vehicle, MaintenanceLog, FuelLog, VehicleDocument, DocumentCategory } from './types';
 import { INITIAL_VEHICLES, MOCK_MAINTENANCE, MOCK_FUEL } from './constants';
+import { auth } from './services/firebase';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { Auth } from './Auth';
 import { 
   LayoutGrid, 
   Car, 
@@ -30,7 +33,8 @@ import {
   TrendingUp,
   Cpu,
   Upload,
-  ExternalLink
+  ExternalLink,
+  LogOut
 } from 'lucide-react';
 import { analyzeFleet } from './services/geminiService';
 import * as XLSX from 'xlsx';
@@ -849,7 +853,25 @@ const DocumentsView: React.FC<{
 // --- Main App ---
 
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [view, setView] = useState<ViewState>('HOME');
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      console.error('Error logging out:', error);
+    }
+  };
   
   const [vehicles, setVehicles] = useState<Vehicle[]>(() => {
     const saved = localStorage.getItem('autocontrol_vehicles');
@@ -919,9 +941,41 @@ export default function App() {
     }
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-background-light dark:bg-background-dark flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="size-12 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-sm font-black text-slate-500 uppercase tracking-widest">Cargando Autocontrol...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Auth />;
+  }
+
   return (
     <div className="min-h-screen pb-32 max-w-[430px] mx-auto bg-background-light dark:bg-background-dark relative shadow-2xl border-x border-slate-200 dark:border-slate-800">
-      <Header title={getTitle()} />
+      <Header 
+        title={getTitle()} 
+        actions={
+          <div className="flex gap-2">
+            <button className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 relative">
+              <Bell size={20} />
+              <span className="absolute top-1.5 right-1.5 size-2 bg-red-500 rounded-full border-2 border-background-light dark:border-background-dark"></span>
+            </button>
+            <button 
+              onClick={handleLogout}
+              className="p-2 rounded-full bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"
+              title="Cerrar Sesión"
+            >
+              <LogOut size={20} />
+            </button>
+          </div>
+        }
+      />
 
       <main>
         {view === 'HOME' && <HomeView vehicles={vehicles} maintenance={maintenance} fuel={fuel} setView={setView} />}

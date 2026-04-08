@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields: uid, email, displayName, photoURL, createdAt, role
+    //
+    // Collection: vehicles
+    // Fields: id, uid, make, model, year, vin, licensePlate, type, color, imageUrl, status
+    //
+    // Collection: maintenance
+    // Fields: id, uid, vehicleId, date, task, cost, mileage, provider, notes, priority
+    //
+    // Collection: fuel
+    // Fields: id, uid, vehicleId, date, liters, totalCost, odometer, station, notes
+    //
+    // Collection: documents
+    // Fields: id, uid, vehicleId, category, imageUrl, uploadDate, expiryDate
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function isRequestOwner() {
+      return isAuthenticated() && request.auth.uid == request.resource.data.uid;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.uid is string && 
+             data.email is string && isValidEmail(data.email) &&
+             (data.displayName == null || data.displayName is string);
+    }
+
+    function isValidVehicle(data) {
+      return data.id is string &&
+             data.uid is string &&
+             data.make is string && data.make.size() > 0 &&
+             data.model is string && data.model.size() > 0 &&
+             data.year is number &&
+             data.licensePlate is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
+                    request.resource.data.role == resource.data.role;
+    }
+
+    match /vehicles/{vehicleId} {
+      allow read: if isDocOwner();
+      allow create: if isRequestOwner() && isValidVehicle(request.resource.data);
+      allow update: if isDocOwner() && isRequestOwner() && isValidVehicle(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /maintenance/{logId} {
+      allow read: if isDocOwner();
+      allow create: if isRequestOwner();
+      allow update: if isDocOwner() && isRequestOwner();
+      allow delete: if isDocOwner();
+    }
+
+    match /fuel/{logId} {
+      allow read: if isDocOwner();
+      allow create: if isRequestOwner();
+      allow update: if isDocOwner() && isRequestOwner();
+      allow delete: if isDocOwner();
+    }
+
+    match /documents/{docId} {
+      allow read: if isDocOwner();
+      allow create: if isRequestOwner();
+      allow update: if isDocOwner() && isRequestOwner();
+      allow delete: if isDocOwner();
+    }
+  }
+}

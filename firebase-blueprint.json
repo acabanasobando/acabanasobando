@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Vehicle in the fleet",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string", "description": "Owner ID" },
+        "make": { "type": "string" },
+        "model": { "type": "string" },
+        "year": { "type": "number" },
+        "vin": { "type": "string" },
+        "licensePlate": { "type": "string" },
+        "type": { "type": "string" },
+        "color": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["En Operación", "Mantenimiento", "Inactivo"] }
+      },
+      "required": ["id", "uid", "make", "model", "year", "licensePlate"]
+    },
+    "MaintenanceLog": {
+      "title": "Maintenance Log",
+      "description": "Maintenance record for a vehicle",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "task": { "type": "string" },
+        "cost": { "type": "number" },
+        "mileage": { "type": "number" },
+        "provider": { "type": "string" },
+        "notes": { "type": "string" },
+        "priority": { "type": "string", "enum": ["Baja", "Media", "Alta", "Crítico"] }
+      },
+      "required": ["id", "uid", "vehicleId", "date", "task", "cost"]
+    },
+    "FuelLog": {
+      "title": "Fuel Log",
+      "description": "Fuel refill record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "liters": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "odometer": { "type": "number" },
+        "station": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "uid", "vehicleId", "date", "liters", "totalCost"]
+    },
+    "VehicleDocument": {
+      "title": "Vehicle Document",
+      "description": "Document associated with a vehicle",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "category": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "uploadDate": { "type": "string", "format": "date" },
+        "expiryDate": { "type": "string", "format": "date" }
+      },
+      "required": ["id", "uid", "vehicleId", "category", "imageUrl", "uploadDate"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": "Vehicle",
+      "description": "Fleet vehicles"
+    },
+    "/maintenance/{logId}": {
+      "schema": "MaintenanceLog",
+      "description": "Maintenance records"
+    },
+    "/fuel/{logId}": {
+      "schema": "FuelLog",
+      "description": "Fuel records"
+    },
+    "/documents/{docId}": {
+      "schema": "VehicleDocument",
+      "description": "Vehicle documents"
+    }
+  }
+}
