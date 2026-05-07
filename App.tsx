@@ -2,9 +2,23 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ViewState, Vehicle, MaintenanceLog, FuelLog, VehicleDocument, DocumentCategory } from './types';
 import { INITIAL_VEHICLES, MOCK_MAINTENANCE, MOCK_FUEL } from './constants';
-import { auth } from './services/firebase';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { 
+  onAuthStateChanged, 
+  signOut, 
+  User 
+} from 'firebase/auth';
+import { 
+  collection, 
+  query, 
+  where, 
+  getDocs, 
+  setDoc, 
+  doc, 
+  writeBatch,
+  serverTimestamp
+} from 'firebase/firestore';
 import { Auth } from './Auth';
+import { auth, db } from './services/firebase';
 import { 
   LayoutGrid, 
   Car, 
@@ -34,7 +48,10 @@ import {
   Cpu,
   Upload,
   ExternalLink,
-  LogOut
+  LogOut,
+  Cloud,
+  RefreshCw,
+  History
 } from 'lucide-react';
 import { analyzeFleet } from './services/geminiService';
 import * as XLSX from 'xlsx';
@@ -119,7 +136,9 @@ const HomeView: React.FC<{
   maintenance: MaintenanceLog[]; 
   fuel: FuelLog[];
   setView: (v: ViewState) => void;
-}> = ({ vehicles, maintenance, fuel, setView }) => {
+  onSync: () => void;
+  syncing: boolean;
+}> = ({ vehicles, maintenance, fuel, setView, onSync, syncing }) => {
   const menuItems = [
     { id: 'INVENTORY', label: 'Inventario', icon: Car, color: 'bg-blue-500', description: 'Gestión de flota' },
     { id: 'DOCUMENTS', label: 'Documentos', icon: FileText, color: 'bg-purple-500', description: 'Pólizas y registros' },
@@ -130,9 +149,21 @@ const HomeView: React.FC<{
 
   return (
     <div className="px-4 py-6 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="space-y-2">
-        <h2 className="text-xs font-black uppercase tracking-[0.2em] text-slate-500">Accesos Directos</h2>
-        <p className="text-sm text-slate-400">Selecciona una sección para gestionar tu flota.</p>
+      <div className="flex items-center justify-between">
+        <div className="space-y-1">
+          <h2 className="text-xs font-black uppercase tracking-[0.2em] text-slate-500">Accesos Directos</h2>
+          <p className="text-[10px] text-slate-400 font-bold">Gestión centralizada en la nube.</p>
+        </div>
+        <button
+          onClick={onSync}
+          disabled={syncing}
+          className={`flex items-center gap-2 px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${
+            syncing ? 'bg-slate-100 text-slate-400' : 'bg-primary/10 text-primary hover:bg-primary hover:text-white shadow-lg shadow-primary/5'
+          }`}
+        >
+          {syncing ? <RefreshCw size={14} className="animate-spin" /> : <Cloud size={14} />}
+          {syncing ? 'Guardando...' : 'Sincronizar'}
+        </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 pb-20">
@@ -855,24 +886,17 @@ const DocumentsView: React.FC<{
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [view, setView] = useState<ViewState>('HOME');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      setAuthLoading(false);
+      if (!currentUser) setAuthLoading(false);
     });
     return () => unsubscribe();
   }, []);
 
-  const handleLogout = async () => {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.error('Error logging out:', error);
-    }
-  };
-  
   const [vehicles, setVehicles] = useState<Vehicle[]>(() => {
     const saved = localStorage.getItem('autocontrol_vehicles');
     return saved ? JSON.parse(saved) : INITIAL_VEHICLES;
@@ -892,6 +916,94 @@ export default function App() {
     const saved = localStorage.getItem('autocontrol_documents');
     return saved ? JSON.parse(saved) : [];
   });
+
+  // Fetch from Cloud on login
+  useEffect(() => {
+    if (user) {
+      const fetchData = async () => {
+        setAuthLoading(true);
+        try {
+          // Fetch Vehicles
+          const vQuery = query(collection(db, 'vehicles'), where('uid', '==', user.uid));
+          const vSnap = await getDocs(vQuery);
+          const vData = vSnap.docs.map(doc => doc.data() as Vehicle);
+          if (vData.length > 0) setVehicles(vData);
+
+          // Fetch Maintenance
+          const mQuery = query(collection(db, 'maintenance'), where('uid', '==', user.uid));
+          const mSnap = await getDocs(mQuery);
+          const mData = mSnap.docs.map(doc => doc.data() as MaintenanceLog);
+          if (mData.length > 0) setMaintenance(mData);
+
+          // Fetch Fuel
+          const fQuery = query(collection(db, 'fuel'), where('uid', '==', user.uid));
+          const fSnap = await getDocs(fQuery);
+          const fData = fSnap.docs.map(doc => doc.data() as FuelLog);
+          if (fData.length > 0) setFuel(fData);
+
+          // Fetch Documents
+          const dQuery = query(collection(db, 'documents'), where('uid', '==', user.uid));
+          const dSnap = await getDocs(dQuery);
+          const dData = dSnap.docs.map(doc => doc.data() as VehicleDocument);
+          if (dData.length > 0) setDocuments(dData);
+
+        } catch (error) {
+          console.error("Error fetching data from cloud:", error);
+        } finally {
+          setAuthLoading(false);
+        }
+      };
+      fetchData();
+    }
+  }, [user]);
+
+  const handleSyncToCloud = async () => {
+    if (!user) return;
+    setIsSyncing(true);
+    try {
+      const batch = writeBatch(db);
+      
+      // Sync Vehicles
+      vehicles.forEach(v => {
+        const vRef = doc(db, 'vehicles', v.id);
+        batch.set(vRef, { ...v, uid: user.uid }, { merge: true });
+      });
+
+      // Sync Maintenance
+      maintenance.forEach(m => {
+        const mRef = doc(db, 'maintenance', m.id);
+        batch.set(mRef, { ...m, uid: user.uid }, { merge: true });
+      });
+
+      // Sync Fuel
+      fuel.forEach(f => {
+        const fRef = doc(db, 'fuel', f.id);
+        batch.set(fRef, { ...f, uid: user.uid }, { merge: true });
+      });
+
+      // Sync Documents
+      documents.forEach(d => {
+        const dRef = doc(db, 'documents', d.id);
+        batch.set(dRef, { ...d, uid: user.uid }, { merge: true });
+      });
+
+      await batch.commit();
+      alert("Éxito: Sincronización completa. Todos los cambios están respaldados en la nube.");
+    } catch (error) {
+      console.error("Error syncing to cloud:", error);
+      alert("Error al sincronizar. Por favor, intenta de nuevo.");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      console.error('Error logging out:', error);
+    }
+  };
 
   // Persistencia en LocalStorage
   useEffect(() => {
@@ -978,7 +1090,16 @@ export default function App() {
       />
 
       <main>
-        {view === 'HOME' && <HomeView vehicles={vehicles} maintenance={maintenance} fuel={fuel} setView={setView} />}
+        {view === 'HOME' && (
+          <HomeView 
+            vehicles={vehicles} 
+            maintenance={maintenance} 
+            fuel={fuel} 
+            setView={setView} 
+            onSync={handleSyncToCloud}
+            syncing={isSyncing}
+          />
+        )}
         {view === 'INVENTORY' && <InventoryView vehicles={vehicles} onAdd={handleAddVehicle} onUpdate={handleUpdateVehicle} onDelete={handleDeleteVehicle} />}
         {view === 'DOCUMENTS' && <DocumentsView vehicles={vehicles} documents={documents} onAddDoc={handleAddDoc} />}
         {view === 'MAINTENANCE' && <MaintenanceView vehicles={vehicles} maintenance={maintenance} onAdd={handleAddMaintenance} />}
