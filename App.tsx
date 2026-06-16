@@ -15,10 +15,11 @@ import {
   setDoc, 
   doc, 
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  deleteDoc
 } from 'firebase/firestore';
 import { Auth } from './Auth';
-import { auth, db } from './services/firebase';
+import { auth, db, handleFirestoreError, OperationType } from './services/firebase';
 import { 
   LayoutGrid, 
   Car, 
@@ -892,7 +893,14 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (!currentUser) setAuthLoading(false);
+      if (!currentUser) {
+        setAuthLoading(false);
+        // Reset state on logout
+        setVehicles(INITIAL_VEHICLES);
+        setMaintenance(MOCK_MAINTENANCE);
+        setFuel(MOCK_FUEL);
+        setDocuments([]);
+      }
     });
     return () => unsubscribe();
   }, []);
@@ -927,28 +935,29 @@ export default function App() {
           const vQuery = query(collection(db, 'vehicles'), where('uid', '==', user.uid));
           const vSnap = await getDocs(vQuery);
           const vData = vSnap.docs.map(doc => doc.data() as Vehicle);
-          if (vData.length > 0) setVehicles(vData);
+          setVehicles(vData);
 
           // Fetch Maintenance
           const mQuery = query(collection(db, 'maintenance'), where('uid', '==', user.uid));
           const mSnap = await getDocs(mQuery);
           const mData = mSnap.docs.map(doc => doc.data() as MaintenanceLog);
-          if (mData.length > 0) setMaintenance(mData);
+          setMaintenance(mData);
 
           // Fetch Fuel
           const fQuery = query(collection(db, 'fuel'), where('uid', '==', user.uid));
           const fSnap = await getDocs(fQuery);
           const fData = fSnap.docs.map(doc => doc.data() as FuelLog);
-          if (fData.length > 0) setFuel(fData);
+          setFuel(fData);
 
           // Fetch Documents
           const dQuery = query(collection(db, 'documents'), where('uid', '==', user.uid));
           const dSnap = await getDocs(dQuery);
           const dData = dSnap.docs.map(doc => doc.data() as VehicleDocument);
-          if (dData.length > 0) setDocuments(dData);
+          setDocuments(dData);
 
         } catch (error) {
           console.error("Error fetching data from cloud:", error);
+          handleFirestoreError(error, OperationType.GET, 'all_user_data');
         } finally {
           setAuthLoading(false);
         }
@@ -992,6 +1001,7 @@ export default function App() {
     } catch (error) {
       console.error("Error syncing to cloud:", error);
       alert("Error al sincronizar. Por favor, intenta de nuevo.");
+      handleFirestoreError(error, OperationType.WRITE, 'sync_all_data');
     } finally {
       setIsSyncing(false);
     }
@@ -1022,23 +1032,109 @@ export default function App() {
     localStorage.setItem('autocontrol_documents', JSON.stringify(documents));
   }, [documents]);
 
-  const handleAddVehicle = (v: Vehicle) => setVehicles([v, ...vehicles]);
-  const handleUpdateVehicle = (v: Vehicle) => setVehicles(vehicles.map(curr => curr.id === v.id ? v : curr));
+  const handleAddVehicle = async (v: Vehicle) => {
+    setVehicles([v, ...vehicles]);
+    if (user) {
+      try {
+        await setDoc(doc(db, 'vehicles', v.id), { ...v, uid: user.uid });
+      } catch (e) {
+        handleFirestoreError(e, OperationType.WRITE, `vehicles/${v.id}`);
+      }
+    }
+  };
+
+  const handleUpdateVehicle = async (v: Vehicle) => {
+    setVehicles(vehicles.map(curr => curr.id === v.id ? v : curr));
+    if (user) {
+      try {
+        await setDoc(doc(db, 'vehicles', v.id), { ...v, uid: user.uid }, { merge: true });
+      } catch (e) {
+        handleFirestoreError(e, OperationType.WRITE, `vehicles/${v.id}`);
+      }
+    }
+  };
   
-  const handleDeleteVehicle = (id: string) => {
+  const handleDeleteVehicle = async (id: string) => {
     setVehicles(prev => prev.filter(v => v.id !== id));
     setMaintenance(prev => prev.filter(m => m.vehicleId !== id));
     setFuel(prev => prev.filter(f => f.vehicleId !== id));
     setDocuments(prev => prev.filter(d => d.vehicleId !== id));
+
+    if (user) {
+      try {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'vehicles', id));
+
+        // Delete maintenance items for this vehicle in the cloud
+        const mQuery = query(collection(db, 'maintenance'), where('vehicleId', '==', id), where('uid', '==', user.uid));
+        const mSnap = await getDocs(mQuery);
+        mSnap.docs.forEach(docSnap => batch.delete(docSnap.ref));
+
+        // Delete fuel items for this vehicle in the cloud
+        const fQuery = query(collection(db, 'fuel'), where('vehicleId', '==', id), where('uid', '==', user.uid));
+        const fSnap = await getDocs(fQuery);
+        fSnap.docs.forEach(docSnap => batch.delete(docSnap.ref));
+
+        // Delete documents for this vehicle in the cloud
+        const dQuery = query(collection(db, 'documents'), where('vehicleId', '==', id), where('uid', '==', user.uid));
+        const dSnap = await getDocs(dQuery);
+        dSnap.docs.forEach(docSnap => batch.delete(docSnap.ref));
+
+        await batch.commit();
+      } catch (e) {
+        handleFirestoreError(e, OperationType.DELETE, `vehicles/${id}`);
+      }
+    }
   };
   
-  const handleAddMaintenance = (m: MaintenanceLog) => setMaintenance([m, ...maintenance]);
-  const handleAddFuel = (f: FuelLog) => setFuel([f, ...fuel]);
-  const handleAddDoc = (d: VehicleDocument) => {
+  const handleAddMaintenance = async (m: MaintenanceLog) => {
+    setMaintenance([m, ...maintenance]);
+    if (user) {
+      try {
+        await setDoc(doc(db, 'maintenance', m.id), { ...m, uid: user.uid });
+      } catch (e) {
+        handleFirestoreError(e, OperationType.WRITE, `maintenance/${m.id}`);
+      }
+    }
+  };
+
+  const handleAddFuel = async (f: FuelLog) => {
+    setFuel([f, ...fuel]);
+    if (user) {
+      try {
+        await setDoc(doc(db, 'fuel', f.id), { ...f, uid: user.uid });
+      } catch (e) {
+        handleFirestoreError(e, OperationType.WRITE, `fuel/${f.id}`);
+      }
+    }
+  };
+
+  const handleAddDoc = async (d: VehicleDocument) => {
     setDocuments(prev => {
       const filtered = prev.filter(curr => !(curr.vehicleId === d.vehicleId && curr.category === d.category));
       return [d, ...filtered];
     });
+
+    if (user) {
+      try {
+        // Clear previous matching document in cloud to keep category unique per vehicle
+        const dQuery = query(
+          collection(db, 'documents'),
+          where('vehicleId', '==', d.vehicleId),
+          where('category', '==', d.category),
+          where('uid', '==', user.uid)
+        );
+        const dSnap = await getDocs(dQuery);
+        const batch = writeBatch(db);
+        dSnap.docs.forEach(docSnap => batch.delete(docSnap.ref));
+
+        const dRef = doc(db, 'documents', d.id);
+        batch.set(dRef, { ...d, uid: user.uid });
+        await batch.commit();
+      } catch (e) {
+        handleFirestoreError(e, OperationType.WRITE, `documents/${d.id}`);
+      }
+    }
   };
 
   const getTitle = () => {
